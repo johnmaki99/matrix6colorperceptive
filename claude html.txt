@@ -1,0 +1,431 @@
+html<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Ordered Probabilistic Matrix — Print Edition</title>
+<style>
+*{ box-sizing:border-box; margin:0; padding:0; }
+body{
+    background:#000;
+    color:white;
+    font-family:Arial;
+    display:flex;
+    flex-direction:column;
+    height:100vh;
+    overflow:hidden;
+}
+.controls{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    justify-content:center;
+    gap:6px 14px;
+    padding:8px 12px;
+    background:#111;
+    border-bottom:1px solid #333;
+    flex-shrink:0;
+}
+.controls h2{
+    font-size:13px;
+    letter-spacing:1px;
+    text-transform:uppercase;
+    color:#aaa;
+    width:100%;
+    text-align:center;
+    margin-bottom:2px;
+}
+.ctrl-group{
+    display:flex;
+    align-items:center;
+    gap:5px;
+    font-size:12px;
+}
+.ctrl-group label{ color:#ccc; white-space:nowrap; }
+input[type=range]{ width:90px; cursor:pointer; }
+button{
+    padding:5px 11px;
+    font-size:12px;
+    font-weight:bold;
+    border:1px solid #555;
+    background:#222;
+    color:white;
+    cursor:pointer;
+    border-radius:3px;
+}
+button:hover{ background:#333; }
+select{
+    padding:4px 6px;
+    font-size:12px;
+    background:#222;
+    color:white;
+    border:1px solid #555;
+    border-radius:3px;
+    cursor:pointer;
+}
+#counterBar{
+    display:none;
+    flex-shrink:0;
+    background:#111;
+    border-bottom:1px solid #333;
+    padding:5px 12px;
+    align-items:center;
+    justify-content:center;
+    gap:10px;
+    flex-wrap:wrap;
+}
+.cntChip{
+    font-size:12px;
+    font-weight:bold;
+    padding:2px 10px;
+    border-radius:3px;
+}
+#canvasWrap{
+    flex:1;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    overflow:hidden;
+}
+canvas{
+    display:block;
+    image-rendering:pixelated;
+}
+</style>
+</head>
+<body>
+
+<div class="controls">
+    <h2>Ordered Probabilistic Matrix</h2>
+
+    <div class="ctrl-group">
+        <label>H: <span id="hVal">0.0%</span></label>
+        <input type="range" id="hSlider" min="0" max="5" step="0.1" value="0">
+    </div>
+    <div class="ctrl-group">
+        <label>V: <span id="vVal">0.0%</span></label>
+        <input type="range" id="vSlider" min="0" max="5" step="0.1" value="0">
+    </div>
+    <div class="ctrl-group">
+        <label>D: <span id="dVal">0.0%</span></label>
+        <input type="range" id="dSlider" min="0" max="5" step="0.1" value="0">
+    </div>
+
+    <select id="gridSelect" onchange="changeGrid()">
+        <option value="17x21">Grid: Tiny (17×21)</option>
+        <option value="85x105">Grid: Small (85×105)</option>
+        <option value="170x210" selected>Grid: Medium (170×210)</option>
+        <option value="255x315">Grid: Large (255×315)</option>
+        <option value="340x420">Grid: XL (340×420)</option>
+    </select>
+
+    <select id="bgSelect" onchange="changeBg()">
+        <option value="black">BG: Black</option>
+        <option value="white">BG: White</option>
+    </select>
+
+    <select id="shapeSelect" onchange="changeShape()">
+        <option value="circle">Shape: Circles</option>
+        <option value="square">Shape: Squares</option>
+        <option value="hexagon">Shape: Hexagons</option>
+    </select>
+
+    <button onclick="toggleHeatmap()">&#127777; Heatmap</button>
+    <button id="stopBtn" onclick="toggleStop()">&#9646;&#9646; Stop</button>
+    <button onclick="exportPNG()">&#11015; Download PNG</button>
+</div>
+
+<div id="counterBar">
+    <span style="font-size:11px;color:#888;text-transform:uppercase;letter-spacing:1px;">Counts:</span>
+    <span id="cnt1" class="cntChip"></span>
+    <span id="cnt2" class="cntChip"></span>
+    <span id="cnt3" class="cntChip"></span>
+    <span id="cnt4" class="cntChip"></span>
+    <span id="cnt5" class="cntChip"></span>
+    <span id="cnt6" class="cntChip"></span>
+</div>
+
+<div id="canvasWrap">
+    <canvas id="canvas"></canvas>
+</div>
+
+<script>
+let rows = 170;
+let cols = 210;
+const SQRT3 = Math.sqrt(3);
+const scaleFactor = 4;
+
+const colorMap = {
+    1: "hsl(55,  100%, 75%)",
+    2: "hsl(30,  100%, 65%)",
+    3: "hsl(120,  70%, 55%)",
+    4: "hsl(0,    85%, 52%)",
+    5: "hsl(210,  90%, 62%)",
+    6: "hsl(270,  70%, 45%)"
+};
+const colorNames = {1:"Yellow",2:"Orange",3:"Green",4:"Red",5:"Blue",6:"Purple"};
+const chipTextDark = {1:true,2:true,3:true,4:false,5:false,6:false};
+const numericColors = [1,2,3,4,5,6];
+
+const canvas = document.getElementById("canvas");
+const ctx    = canvas.getContext("2d");
+
+let grid            = [];
+let heatmapOn       = false;
+let backgroundColor = "#000";
+let paused          = false;
+let shape           = "circle";
+
+let currentProb = {h:0, v:0, d:0};
+let targetProb  = {h:0, v:0, d:0};
+let cellSize    = 1;
+
+/* ─── Sizing ─── */
+function calcCellSize(){
+    const wrap   = document.getElementById("canvasWrap");
+    const availW = wrap.clientWidth;
+    const availH = wrap.clientHeight;
+    let s;
+    if(shape === "hexagon"){
+        s = Math.min(availW / (cols * SQRT3 + SQRT3 * 0.5),
+                     availH / (rows * 1.5  + 0.5));
+    } else {
+        s = Math.min(availW / cols, availH / rows);
+    }
+    return Math.max(1, s);
+}
+
+function getCanvasDims(s, sh){
+    if(sh === "hexagon"){
+        return {
+            w: Math.ceil(cols * s * SQRT3  + s * SQRT3 * 0.5),
+            h: Math.ceil(rows * s * 1.5    + s * 0.5)
+        };
+    }
+    return { w: Math.ceil(cols * s), h: Math.ceil(rows * s) };
+}
+
+function resizeCanvas(){
+    cellSize = calcCellSize();
+    const {w, h} = getCanvasDims(cellSize, shape);
+    canvas.width        = w;
+    canvas.height       = h;
+    canvas.style.width  = w + "px";
+    canvas.style.height = h + "px";
+}
+
+/* ─── Controls ─── */
+function changeShape(){
+    shape = document.getElementById("shapeSelect").value;
+    resizeCanvas();
+}
+
+function changeGrid(){
+    const val = document.getElementById("gridSelect").value;
+    const [r, c] = val.split("x").map(Number);
+    rows = r;
+    cols = c;
+    resizeCanvas();
+}
+
+function changeBg(){
+    const v = document.getElementById("bgSelect").value;
+    if(v === "black"){
+        backgroundColor = "#000";
+        document.body.style.background = "#000";
+        document.body.style.color = "white";
+    } else {
+        backgroundColor = "#fff";
+        document.body.style.background = "#fff";
+        document.body.style.color = "black";
+    }
+}
+
+/* ─── Grid generation ─── */
+function randomColorExcluding(excluded){
+    const allowed = numericColors.filter(n => !excluded.includes(n));
+    if(!allowed.length) return numericColors[Math.floor(Math.random()*numericColors.length)];
+    return allowed[Math.floor(Math.random()*allowed.length)];
+}
+
+function generateStep(){
+    grid = [];
+    for(let r=0; r<rows; r++){
+        const row = [];
+        for(let c=0; c<cols; c++){
+            const forbidden=[], forced=[];
+
+            if(c>0){
+                const left = row[c-1];
+                if(currentProb.h===0) forbidden.push(left);
+                else if(Math.random()<currentProb.h) forced.push(left);
+            }
+            if(r>0){
+                const top = grid[r-1][c];
+                if(currentProb.v===0) forbidden.push(top);
+                else if(Math.random()<currentProb.v) forced.push(top);
+            }
+            if(r>0 && c>0){
+                const tl = grid[r-1][c-1];
+                if(currentProb.d===0) forbidden.push(tl);
+                else if(Math.random()<currentProb.d) forced.push(tl);
+            }
+            if(r>0 && c<cols-1){
+                const tr = grid[r-1][c+1];
+                if(currentProb.d===0) forbidden.push(tr);
+                else if(Math.random()<currentProb.d) forced.push(tr);
+            }
+
+            row.push(forced.length > 0
+                ? forced[Math.floor(Math.random()*forced.length)]
+                : randomColorExcluding(forbidden));
+        }
+        grid.push(row);
+    }
+}
+
+/* ─── Heatmap ─── */
+function localAdjacencyDensity(r, c){
+    let matches=0, checks=0;
+    [[0,1],[1,0],[1,1],[-1,1]].forEach(([dr,dc])=>{
+        const nr=r+dr, nc=c+dc;
+        if(nr>=0&&nr<rows&&nc>=0&&nc<cols){ checks++; if(grid[r][c]===grid[nr][nc]) matches++; }
+    });
+    if(!checks) return 0;
+    const maxT = Math.max(targetProb.h, targetProb.v, targetProb.d);
+    if(!maxT) return 0;
+    return Math.min(matches/checks/maxT, 1);
+}
+
+/* ─── Draw helpers ─── */
+function hexPath(targetCtx, cx, cy, r){
+    targetCtx.beginPath();
+    for(let i=0; i<6; i++){
+        const a  = Math.PI/2 + Math.PI/3 * i;
+        const px = cx + r * Math.cos(a);
+        const py = cy + r * Math.sin(a);
+        i===0 ? targetCtx.moveTo(px,py) : targetCtx.lineTo(px,py);
+    }
+    targetCtx.closePath();
+}
+
+function drawShape(targetCtx, x, y, s, sh, color){
+    targetCtx.fillStyle = color;
+    if(sh === "circle"){
+        targetCtx.beginPath();
+        targetCtx.arc(x, y, s/2 - 0.4, 0, Math.PI*2);
+        targetCtx.fill();
+    } else if(sh === "square"){
+        targetCtx.fillRect(x - s/2 - 0.5, y - s/2 - 0.5, s + 1, s + 1);
+    } else {
+        hexPath(targetCtx, x, y, s + 1);
+        targetCtx.fill();
+    }
+}
+
+function drawAll(targetCtx, s, sh){
+    const {w, h} = getCanvasDims(s, sh);
+    targetCtx.fillStyle = backgroundColor;
+    targetCtx.fillRect(0, 0, w, h);
+
+    for(let r=0; r<rows; r++){
+        for(let c=0; c<cols; c++){
+            let x, y;
+            if(sh === "hexagon"){
+                x = c * s * SQRT3 + (r % 2 === 1 ? s*SQRT3*0.5 : 0) + s*SQRT3*0.5;
+                y = r * s * 1.5 + s;
+            } else {
+                x = c * s + s/2;
+                y = r * s + s/2;
+            }
+
+            drawShape(targetCtx, x, y, s, sh, colorMap[grid[r][c]]);
+
+            if(heatmapOn){
+                const density = localAdjacencyDensity(r, c);
+                drawShape(targetCtx, x, y, s, sh, `rgba(255,0,0,${density})`);
+            }
+        }
+    }
+}
+
+function draw(){ drawAll(ctx, cellSize, shape); }
+
+/* ─── Color counter ─── */
+function updateCounter(){
+    const counts = {1:0,2:0,3:0,4:0,5:0,6:0};
+    for(let r=0; r<rows; r++)
+        for(let c=0; c<cols; c++)
+            counts[grid[r][c]]++;
+    const total = rows * cols;
+    for(let i=1; i<=6; i++){
+        const el = document.getElementById("cnt"+i);
+        el.style.background = colorMap[i];
+        el.style.color      = chipTextDark[i] ? "#000" : "#fff";
+        el.innerText = `${colorNames[i]}: ${counts[i].toLocaleString()} (${(counts[i]/total*100).toFixed(1)}%)`;
+    }
+}
+
+/* ─── Animation ─── */
+function toggleStop(){
+    paused = !paused;
+    document.getElementById("stopBtn").innerHTML = paused ? "&#9654; Resume" : "&#9646;&#9646; Stop";
+    const bar = document.getElementById("counterBar");
+    if(paused){
+        updateCounter();
+        bar.style.display = "flex";
+    } else {
+        bar.style.display = "none";
+        animate();
+    }
+}
+
+function animate(){
+    if(paused) return;
+    currentProb.h += (targetProb.h - currentProb.h) * 0.05;
+    currentProb.v += (targetProb.v - currentProb.v) * 0.05;
+    currentProb.d += (targetProb.d - currentProb.d) * 0.05;
+    generateStep();
+    draw();
+    requestAnimationFrame(animate);
+}
+
+function toggleHeatmap(){ heatmapOn = !heatmapOn; }
+
+/* ─── High-res export ─── */
+function exportPNG(){
+    const s  = cellSize * scaleFactor;
+    const sh = shape;
+    const {w, h} = getCanvasDims(s, sh);
+    const off    = document.createElement("canvas");
+    off.width    = w;
+    off.height   = h;
+    drawAll(off.getContext("2d"), s, sh);
+    const link      = document.createElement("a");
+    link.download   = `matrix_${sh}.png`;
+    link.href       = off.toDataURL("image/png");
+    link.click();
+}
+
+/* ─── Sliders ─── */
+document.getElementById("hSlider").oninput = function(){
+    targetProb.h = parseFloat(this.value)/100;
+    document.getElementById("hVal").innerText = parseFloat(this.value).toFixed(1)+"%";
+};
+document.getElementById("vSlider").oninput = function(){
+    targetProb.v = parseFloat(this.value)/100;
+    document.getElementById("vVal").innerText = parseFloat(this.value).toFixed(1)+"%";
+};
+document.getElementById("dSlider").oninput = function(){
+    targetProb.d = parseFloat(this.value)/100;
+    document.getElementById("dVal").innerText = parseFloat(this.value).toFixed(1)+"%";
+};
+
+/* ─── Resize ─── */
+window.addEventListener("resize", resizeCanvas);
+
+/* ─── Init ─── */
+resizeCanvas();
+animate();
+</script>
+</body>
+</html>
